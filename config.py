@@ -78,6 +78,13 @@ WEEKLY_SMA_PERIOD = 10
 H4_RSI_RECOVERY_THRESHOLD = 40
 MT_H4_VOL_MULT = 1.2
 
+# Strategy Configuration
+ENABLED_STRATEGIES = [
+    "TrendFollowing", "Breakout", "Reversal", "Momentum", 
+    "Fibonacci", "Channel", "Gap", "Earnings", 
+    "MACrossover", "VolumePrice"
+]
+
 # Adaptive Parameters (New)
 ADAPTIVE_PARAMS_ENABLED = True
 ADAPTATION_LOOKBACK_TRADES = 20

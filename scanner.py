@@ -232,88 +232,75 @@ class RankingEngine:
     # BUY SCAN (RANKING SYSTEM)
     # ==========================================================
 
+    # ==========================================================
+    # BUY SCAN (MULTI-STRATEGY)
+    # ==========================================================
+
     def scan_buy_signals(self) -> List[Dict]:
+        from strategies import get_enabled_strategies
+        strategies = get_enabled_strategies()
 
         if self.get_market_regime() == "BEAR":
             print("🛑 Market in BEAR regime. No new longs.")
             return []
 
-        print(f"\n📊 Ranking universe of {len(self.universe)} stocks...")
+        print(f"\n📊 Scanning universe of {len(self.universe)} stocks with {len(strategies)} strategies...")
 
-        raw_data = {}
-        metadata = {} # symbol -> {sector, beta}
-        universe_returns = []
-
+        candidates = []
+        
         for i, symbol in enumerate(self.universe, 1):
             print(f"   Gathering data: {i}/{len(self.universe)}\r", end="", flush=True)
-            time.sleep(0.35)
+            time.sleep(0.35) # Rate Limit
 
             df = self.fetch_stock_data(symbol)
-            if df is not None and len(df) >= 200:
-                df = self.calculate_indicators(df)
-                raw_data[symbol] = df
-                universe_returns.append(df.iloc[-1]["Ret_3M"])
-                
-                # Fetch Factor Metadata (Sector/Beta)
-                try:
-                    ticker = yf.Ticker(symbol)
-                    info = ticker.info
-                    metadata[symbol] = {
-                        "sector": info.get("sector", "Unknown"),
-                        "beta": info.get("beta", 1.0)
-                    }
-                except:
-                    metadata[symbol] = {"sector": "Unknown", "beta": 1.0}
+            if df is not None and not df.empty:
+                # Pre-calc basics
+                if len(df) >= 200:
+                    df = self.calculate_indicators(df)
+                else: 
+                    continue
 
-        scored_stocks = []
+                # Corporate Event Filter
+                if not event_manager.is_safe_to_trade(symbol):
+                    continue
 
-        for symbol, df in raw_data.items():
+                # Safety Check (Liquidity)
+                latest = df.iloc[-1]
+                avg_turnover = (latest["Close"] * latest["Volume_SMA_20"])
+                if avg_turnover < 10000000: continue
+                if latest["Close"] < 5: continue
 
-            score, breakdown = self.calculate_composite_score(symbol, df, universe_returns)
+                # Run Strategies
+                for strategy in strategies:
+                    try:
+                        # Special handling for strategies needing symbol/metadata
+                        if strategy.name == "Earnings":
+                             result = strategy.analyze(df, symbol=symbol)
+                        else:
+                             result = strategy.analyze(df)
+                             
+                        if result and result.get('signal') == 'BUY':
+                            candidates.append({
+                                "symbol": symbol,
+                                "price": float(latest["Close"]),
+                                "score": result.get("confidence", 0) * 100,
+                                "strategy": strategy.name,
+                                "reason": result.get("reason"),
+                                "stop_loss": result.get("stop_loss"),
+                                "target": result.get("target"),
+                                "atr": float(latest["ATR"])
+                            })
+                    except Exception as e:
+                        log_error("STRATEGY", f"Error running {strategy.name} on {symbol}", e)
 
-            if score < config.MTF_MIN_SCORE:
-                continue
-
-            # Corporate Event Filter (New)
-            if not event_manager.is_safe_to_trade(symbol):
-                continue
-
-            latest = df.iloc[-1]
-
-            # Binary filters removed in favor of weighted ranking.
-            # Only essential "Safety" filter remains (liquidity/extreme vol)
-            if latest["SMA_200"] <= 0 or latest["Close"] < 5: # No penny stocks under 5 INR
-                continue
-                
-            # Liquidity Factor: Average Daily Volume for Risk Manager
-            avg_vol = df["Volume"].rolling(20).mean().iloc[-1]
-            avg_turnover = (df["Close"] * df["Volume"]).rolling(20).mean().iloc[-1]
-            
-            if avg_turnover < 10000000: # < 1 Crore turnover
-                continue
-
-            scored_stocks.append({
-                "symbol": symbol,
-                "score": float(score),
-                "mtf_breakdown": breakdown,
-                "price": float(latest["Close"]),
-                "atr": float(latest["ATR"]),
-                "rsi": float(latest["RSI"]),
-                "volume_ratio": float(latest["Volume_Ratio"]),
-                "sma_200": float(latest["SMA_200"]),
-                "avg_volume": float(avg_vol),
-                "event_free": True,
-                "sector": metadata.get(symbol, {}).get("sector", "Unknown"),
-                "beta": metadata.get(symbol, {}).get("beta", 1.0)
-            })
-
-        top_picks = sorted(scored_stocks, key=lambda x: x["score"], reverse=True)[:config.TOP_N_STOCKS]
+        # Sort by Confidence/Score
+        top_picks = sorted(candidates, key=lambda x: x["score"], reverse=True)[:config.TOP_N_STOCKS]
 
         print(f"\n✅ Top {len(top_picks)} Opportunities Selected:")
 
         for idx, pick in enumerate(top_picks, 1):
-            print(f"   {idx}. {pick['symbol']} (Score: {pick['score']:.1f}) @ ₹{pick['price']:.2f}")
-            log_signal("RANK_PICK", pick["symbol"], pick["price"], pick, "Top Ranked Stock")
+            print(f"   {idx}. {pick['symbol']} | Strategy: {pick['strategy']} | Score: {pick['score']:.0f}")
+            log_signal("STRATEGY_PICK", pick["symbol"], pick["price"], pick, f"Strategy: {pick['strategy']}")
 
         return top_picks
 
