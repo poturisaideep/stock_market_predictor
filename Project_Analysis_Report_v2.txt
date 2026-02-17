@@ -1,0 +1,57 @@
+============================================================
+       TRADING BOT PROGRESS & ANALYSIS REPORT v2.0
+============================================================
+Date: 2026-02-13
+System Version: 1.1 (Enhanced & Fixed)
+
+------------------------------------------------------------
+1. COMPLETED IMPROVEMENTS
+------------------------------------------------------------
+[X] AUTOMATION: Added `--loop` mode for continuous operation.
+[X] AUTHENTICATION: Fixed critical issues with `smartapi-python` v1.3.0. 
+    - Patched import errors (case sensitivity).
+    - Fixed TOTP login flow (Angel One now requires TOTP as password).
+[X] INSTRUMENTS: Implemented `instruments.py` to cache the full Angel One symbol list (~213k items).
+    - Token lookup is now accurate for order placement.
+[X] RESILIENCE: Added retry logic (2 retries + backoff) for yfinance data fetching.
+[X] SAFETY: Fixed `log_trade` crash when price is "MARKET".
+
+------------------------------------------------------------
+2. VERIFICATION RESULTS
+------------------------------------------------------------
+Conclusion A: Authentication is now FULLY FUNCTIONAL
+- The bot successfully authenticates with Client ID S53462039 using the new TOTP flow.
+
+Conclusion B: Instrument Token Lookup is WORKING
+- Verified download of ~42MB instrument master list to `cache/instruments.json`.
+- Token lookup confirmed for major stocks (e.g., INFY -> 1594).
+
+Conclusion C: Data Sources (Angel One) are RELIABLE
+- Switched from yfinance to Angel One's `getCandleData` API.
+- **Instrument Fixes**: Renamed `GMRINFRA` -> `GMRAIRPORT`. Python script confirmed `ZOMATO`/`TATAMOTORS` missing from Angel One master list, so removed them from active universe to prevent errors.
+- **Rate Limit**: Added 0.35s delay between scans to respect API limits (avoid "Access denied").
+- Verified successful data fetch for all remaining 40 stocks (0 failures).
+- No longer dependent on external/unreliable scraping tools.
+
+Conclusion D: Capital & Brokerage Risk (IMPORTANT)
+- **Account Status**: Account shows low funds (₹0.25). You must add funds before live trading.
+- **The "Brokerage Trap"**: On a ₹10,000 budget, a ₹40 fixed brokerage is devastating for small trades.
+  - Math: ₹40 Buy + ₹40 Sell = ₹80 total fee.
+  - ₹80 is **3.2%** of a ₹2,500 position. 
+  - To be profitable, your target must be significantly higher than your fees + stop loss.
+- **Recommendation**:
+  1. Use a Zero-Brokerage account for delivery (e.g., Kotak Neo, Shoonya).
+  2. Or, trade fewer stocks with larger capital per trade (e.g., 1 stock with ₹10,000) to lower the fee impact to <1%.
+
+------------------------------------------------------------
+3. HOW TO RUN
+------------------------------------------------------------
+# 1. Continuous Scan (Every 15 mins)
+python main.py --scan --loop
+
+# 2. Live Trading (Every 10 mins) - REQUIRES FUNDS
+python main.py --run --loop --interval 10
+
+# 3. Emergency Exit
+python main.py --emergency
+============================================================

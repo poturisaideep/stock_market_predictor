@@ -1,0 +1,30 @@
+# Angel One SmartAPI
+smartapi-python==1.3.0
+
+# Market Data
+yfinance==0.2.36
+
+# Data Processing
+pandas==2.2.0
+numpy>=1.26.4
+scipy>=1.13.0
+
+# Technical Analysis
+# pandas-ta==0.3.14b0  # Removed due to numba incompatibility with Python 3.14
+
+# Environment Management
+python-dotenv==1.0.1
+
+# 2FA Authentication
+pyotp==2.9.0
+
+# HTTP Requests (dependency for smartapi)
+requests==2.31.0
+
+# Utilities
+python-dateutil==2.8.2
+pytz==2024.1
+logzero==1.7.0
+websocket-client==1.8.0
+
+

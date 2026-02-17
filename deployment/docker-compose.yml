@@ -1,0 +1,36 @@
+version: '3.8'
+
+services:
+  trading-bot:
+    build: 
+      context: ..
+      dockerfile: Dockerfile
+    container_name: trading-bot
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - PAPER_TRADE=true # Default to paper for safety
+    volumes:
+      - ../cache:/app/cache
+      - ../logs:/app/logs
+    command: ["python", "main.py", "--run", "--loop", "--paper"]
+    deploy:
+      resources:
+        limits:
+          cpus: '0.50'
+          memory: 512M
+
+  dashboard:
+    build: 
+      context: ..
+      dockerfile: Dockerfile
+    container_name: trading-dashboard
+    restart: unless-stopped
+    ports:
+      - "8501:8501"
+    volumes:
+      - ../cache:/app/cache:ro # Read-only access to DB
+    command: ["streamlit", "run", "monitoring_dashboard.py", "--server.port=8501", "--server.address=0.0.0.0"]
+    depends_on:
+      - trading-bot

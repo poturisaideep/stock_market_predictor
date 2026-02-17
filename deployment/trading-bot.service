@@ -1,0 +1,19 @@
+[Unit]
+Description=Automated Swing Trading Bot
+After=network.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/StockMarket_Predictor
+ExecStart=/usr/bin/python3 main.py --run --loop --paper
+Restart=always
+RestartSec=10
+EnvironmentFile=/home/ubuntu/StockMarket_Predictor/.env
+
+# Logging
+StandardOutput=append:/home/ubuntu/StockMarket_Predictor/logs/service.log
+StandardError=append:/home/ubuntu/StockMarket_Predictor/logs/service_error.log
+
+[Install]
+WantedBy=multi-user.target
