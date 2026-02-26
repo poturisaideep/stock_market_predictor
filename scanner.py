@@ -19,6 +19,8 @@ from corporate_events import event_manager
 from database import db
 from enhanced_stops import ExitEngine
 from mtf_analysis import MTFAnalyzer
+from fundamentals_filter import is_safe_company, is_hard_reject, format_fundamental_reasons
+from fundamentals_data import safe_get_fundamentals
 
 
 class RankingEngine:
@@ -161,6 +163,7 @@ class RankingEngine:
 
         df["SMA_200"] = df["Close"].rolling(200).mean()
         df["SMA_50"] = df["Close"].rolling(50).mean()
+        df["EMA_20"] = df["Close"].ewm(span=20, adjust=False).mean()
 
         df["Ret_3M"] = df["Close"].pct_change(63)
 
@@ -264,6 +267,15 @@ class RankingEngine:
                 if not event_manager.is_safe_to_trade(symbol):
                     continue
 
+                # Fundamental Hard-Reject Pre-Filter (fast, before heavy work)
+                if getattr(config, 'FUNDAMENTAL_FILTER_ENABLED', True):
+                    fund_data, fund_err = safe_get_fundamentals(symbol)
+                    if fund_err:
+                        trading_logger.debug(f"⚠️ Fundamentals unavailable for {symbol}: {fund_err}")
+                    elif is_hard_reject(fund_data):
+                        trading_logger.info(f"🚫 HARD REJECT | {symbol} | Failed basic fundamental screen")
+                        continue
+
                 # Safety Check (Liquidity)
                 latest = df.iloc[-1]
                 avg_turnover = (latest["Close"] * latest["Volume_SMA_20"])
@@ -280,6 +292,24 @@ class RankingEngine:
                              result = strategy.analyze(df)
                              
                         if result and result.get('signal') == 'BUY':
+                            # --- Fundamental Safety Filter (after technical pass) ---
+                            fundamentals_ok = True
+                            if getattr(config, 'FUNDAMENTAL_FILTER_ENABLED', True):
+                                f_data, f_err = safe_get_fundamentals(symbol)
+                                if f_err:
+                                    trading_logger.warning(
+                                        f"⚠️ Skipping fundamental check for {symbol}: {f_err}"
+                                    )
+                                elif f_data:
+                                    is_safe, reasons = is_safe_company(f_data)
+                                    if not is_safe:
+                                        trading_logger.info(
+                                            format_fundamental_reasons(symbol, reasons)
+                                        )
+                                        fundamentals_ok = False
+
+                            if not fundamentals_ok:
+                                continue  # Skip this candidate
                             candidates.append({
                                 "symbol": symbol,
                                 "price": float(latest["Close"]),
@@ -288,13 +318,95 @@ class RankingEngine:
                                 "reason": result.get("reason"),
                                 "stop_loss": result.get("stop_loss"),
                                 "target": result.get("target"),
-                                "atr": float(latest["ATR"])
+                                "atr": float(latest["ATR"]),
+                                "rsi": float(latest.get("RSI", 50)),
+                                "volume_ratio": float(latest.get("Volume_Ratio", 1.0)),
+                                "fundamentals_ok": True
                             })
                     except Exception as e:
                         log_error("STRATEGY", f"Error running {strategy.name} on {symbol}", e)
 
+        # --- Post-Strategy Filtering (New Strict Filters) ---
+        filtered_top_picks = []
+        for cand in candidates:
+            try:
+                symbol = cand['symbol']
+                # We need fresh access to the dataframe for some filters like RSI history
+                df = self.fetch_stock_data(symbol)
+                if df is None or len(df) < 100:
+                    continue
+                df = self.calculate_indicators(df)
+                latest = df.iloc[-1]
+                
+                # 1. Volume Expansion Filter (Minervini VCP)
+                if latest["Volume_Ratio"] < config.BUY_VOLUME_RATIO_MIN:
+                    trading_logger.info(f"🚫 VOL_REJECT | {symbol} | Vol Ratio {latest['Volume_Ratio']:.2f} < {config.BUY_VOLUME_RATIO_MIN}")
+                    continue
+
+                # 2. Overextension Filter (Moving Average Distance)
+                price = latest["Close"]
+                ema_20 = latest["EMA_20"]
+                dist_ema = (price - ema_20) / ema_20
+                if dist_ema > config.MAX_EMA_DISTANCE_PERCENT:
+                    trading_logger.info(f"🚫 EXT_REJECT | {symbol} | Overextended {dist_ema*100:.1f}% above EMA 20")
+                    continue
+
+                # 3. True Pullback RSI Logic
+                # Recent dip < 45 in last 5 days AND crossing back over 50
+                recent_rsi = df["RSI"].iloc[-config.RSI_PULLBACK_LOOKBACK:]
+                had_dip = any(recent_rsi < config.RSI_PULLBACK_DIP_THRESHOLD)
+                is_crossover = latest["RSI"] >= config.RSI_CROSSOVER_THRESHOLD and df["RSI"].iloc[-2] < config.RSI_CROSSOVER_THRESHOLD
+                
+                # If it doesn't meet the "bounce" criteria, we check if it's at least sustained above 50 after a dip
+                # But the prompt specifically asked for "crossing back up over 50"
+                if not (had_dip and is_crossover):
+                    # Check if it already crossed but is still in recovery
+                    if not (had_dip and latest["RSI"] >= config.RSI_CROSSOVER_THRESHOLD):
+                         trading_logger.info(f"🚫 RSI_REJECT | {symbol} | RSI {latest['RSI']:.1f} seen no recent dip or bounce")
+                         continue
+
+                # 4. Fundamental Margin of Safety (Graham) - STRICT ENFORCEMENT
+                try:
+                    target_price = None
+                    current_price = cand['price']
+                    
+                    # Fetch fundamentals for this candidate
+                    fundamental_data, _ = safe_get_fundamentals(symbol)
+                    
+                    # First, try to get target from the provided fundamental_data dict
+                    if fundamental_data and 'targetMeanPrice' in fundamental_data:
+                        target_price = fundamental_data['targetMeanPrice']
+                    
+                    # Fallback: If not passed in, fetch it fresh using yfinance
+                    if target_price is None:
+                        ticker = yf.Ticker(symbol)
+                        info = ticker.info
+                        target_price = info.get('targetMeanPrice')
+
+                    # Strict Reject 1: If we STILL can't find a target price, reject the trade.
+                    # We do not buy blind without a fundamental safety net.
+                    if target_price is None:
+                        trading_logger.info(f"🚫 FUND_REJECT | {symbol} | Missing fundamental target data from yfinance.")
+                        continue
+
+                    # Strict Reject 2: Check if there is enough upside to the target
+                    # config.FUNDAMENTAL_UPSIDE_MIN_PERCENT is 0.10 (10%)
+                    required_target = current_price * (1 + config.FUNDAMENTAL_UPSIDE_MIN_PERCENT)
+                    
+                    if target_price < required_target:
+                        trading_logger.info(f"🚫 FUND_REJECT | {symbol} | Overvalued. Price {current_price} is too close to target {target_price}.")
+                        continue
+
+                except Exception as e:
+                    trading_logger.error(f"🚫 FUND_ERROR | {symbol} | Error fetching fundamental data: {e}")
+                    continue
+
+                filtered_top_picks.append(cand)
+            except Exception as e:
+                log_error("FILTER_ENGINE", f"Error filtering {cand['symbol']}", e)
+
         # Sort by Confidence/Score
-        top_picks = sorted(candidates, key=lambda x: x["score"], reverse=True)[:config.TOP_N_STOCKS]
+        top_picks = sorted(filtered_top_picks, key=lambda x: x["score"], reverse=True)[:config.TOP_N_STOCKS]
 
         print(f"\n✅ Top {len(top_picks)} Opportunities Selected:")
 

@@ -15,6 +15,14 @@ RSI_OVERSOLD_THRESHOLD = 35 # Initial baseline
 RSI_OVERBOUGHT_THRESHOLD = 75 # Initial baseline
 LOOKBACK_DAYS = 365 # 1 year of data for ranking
 
+# Buy Signal Refinement Filters
+BUY_VOLUME_RATIO_MIN = 1.2
+MAX_EMA_DISTANCE_PERCENT = 0.08
+RSI_PULLBACK_DIP_THRESHOLD = 45
+RSI_PULLBACK_LOOKBACK = 5
+RSI_CROSSOVER_THRESHOLD = 50
+FUNDAMENTAL_UPSIDE_MIN_PERCENT = 0.10
+
 # ============================================================================
 # PORTFOLIO RANKING PARAMETERS
 # ============================================================================
@@ -61,6 +69,9 @@ MAX_SECTOR_EXPOSURE = 0.40      # Max 40% exposure per sector
 MAX_CORRELATION_THRESHOLD = 0.70 # Reject entry if correlation > 0.70
 MAX_CORRELATED_EXPOSURE = 0.60  # Max exposure to highly correlated clusters (>0.5)
 VOLATILITY_SCALING_FACTOR = 0.30 # Scaling impact of volatility on size
+
+# Fundamental Safety Filter
+FUNDAMENTAL_FILTER_ENABLED = True  # Set False to bypass fundamental screening
 
 # Circuit Breakers (New)
 CONSECUTIVE_LOSS_LIMIT = 3

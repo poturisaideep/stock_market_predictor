@@ -213,6 +213,28 @@ def validate_trade(
     price = signal["price"]
     atr = signal["atr"]
 
+    # 0️⃣ Fundamental Margin of Safety (Graham) - STRICT ENFORCEMENT
+    try:
+        target_price = None
+        
+        # Fetch target using yfinance
+        ticker = yf.Ticker(symbol)
+        info = ticker.info
+        target_price = info.get('targetMeanPrice')
+
+        # Strict Reject 1: Missing target price
+        if target_price is None:
+            return False, None, f"Fundamental Rejected: Missing analyst target price for {symbol}"
+
+        # Strict Reject 2: Not enough upside
+        required_target = price * (1 + config.FUNDAMENTAL_UPSIDE_MIN_PERCENT)
+        
+        if target_price < required_target:
+            return False, None, f"Fundamental Rejected: Overvalued. Price {price} is too close to target {target_price}"
+
+    except Exception as e:
+        return False, None, f"Fundamental Rejected: Error fetching data for {symbol}: {e}"
+
     # 1️⃣ Concurrent trades limit
     if current_positions >= config.MAX_CONCURRENT_TRADES:
         return False, None, "Max concurrent trades reached"
